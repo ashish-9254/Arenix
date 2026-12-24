@@ -1,15 +1,17 @@
 #include "../arenix/include/region_alloc.h"
 #include <sys/mman.h>
 #include <new>
+#include <unistd.h>
 
 
-
+const size_t page_size = sysconf(_SC_PAGESIZE);
 
 struct ra_region{
     char* base = nullptr;
     size_t capacity = 0;
     size_t max_capacity = 0;
     size_t offset = 0;
+    size_t bytes_mapped = 0;
 };
 
 const size_t default_cap = size_t(1) << 10;   // 1 Kib = 1024 bytes
@@ -72,7 +74,29 @@ ra_region_t* ra_create(const ra_config_t* cfg){
     r->capacity = cap;
     r->max_capacity = cfg->max_capacity;
 
+    r->bytes_mapped = cap % page_size == 0 ? cap : (cap / page_size + 1 ) * page_size; 
+
     return r;
 }
-void ra_destroy(ra_region_t* r);  
-void ra_warmup(ra_region_t* r); 
+
+void ra_destroy(ra_region_t* r){
+
+    if(!r) return;
+
+    munmap(r->base , r->bytes_mapped);
+    delete(r);
+
+    return;
+}
+
+void ra_warmup(ra_region_t* r){
+    if(!r) return;
+
+    volatile char* pt = r->base;
+    while(pt < r->base + r->capacity){
+        *pt = *pt;
+        pt += page_size ;
+    }
+
+    return;
+}
