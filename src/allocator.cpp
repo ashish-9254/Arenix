@@ -1,22 +1,7 @@
-#include "../arenix/include/region_alloc.h"
+#include "region_alloc.h"
 #include <sys/mman.h>
 #include <new>
-#include <unistd.h>
-
-
-const size_t page_size = sysconf(_SC_PAGESIZE);
-
-struct ra_region{
-    char* base = nullptr;
-    size_t capacity = 0;
-    size_t max_capacity = 0;
-    size_t offset = 0;
-    size_t bytes_mapped = 0;
-};
-
-const size_t default_cap = size_t(1) << 10;   // 1 Kib = 1024 bytes
-
-
+#include "allocator.hpp"
 
 // IDENTITY
 const char* ra_name(void){
@@ -35,7 +20,6 @@ uint32_t ra_capabilities(void){
 
 // LIFECYCLE
 ra_region_t* ra_create(const ra_config_t* cfg){
-
     ra_config_t zero_cfg = {};
 
     if(!cfg){
@@ -73,6 +57,7 @@ ra_region_t* ra_create(const ra_config_t* cfg){
     r->base = static_cast<char*> (pt);
     r->capacity = cap;
     r->max_capacity = cfg->max_capacity;
+    r->flags = cfg->flags;
 
     r->bytes_mapped = cap % page_size == 0 ? cap : (cap / page_size + 1 ) * page_size; 
 
@@ -91,6 +76,8 @@ void ra_destroy(ra_region_t* r){
 
 void ra_warmup(ra_region_t* r){
     if(!r) return;
+
+    if(! (r->flags & RA_CFG_PREFAULT)) return;
 
     volatile char* pt = r->base;
     while(pt < r->base + r->capacity){
