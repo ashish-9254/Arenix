@@ -13,7 +13,7 @@ uint32_t ra_api_version(void){
 }
 
 uint32_t ra_capabilities(void){
-    return 0;
+    return RA_CAP_PREFAULT;
 }
 
 
@@ -47,19 +47,31 @@ ra_region_t* ra_create(const ra_config_t* cfg){
         return nullptr;
     }
 
+    ra_chunk* c =  new(std::nothrow) ra_chunk();
+
+    if(!c){
+        return nullptr;
+    }
+
     void* pt = mmap(nullptr , cap , PROT_READ | PROT_WRITE , MAP_PRIVATE | MAP_ANONYMOUS , -1 , 0);
     
     if(pt == MAP_FAILED){
         delete(r);
+        delete(c);
         return nullptr;
     }
 
-    r->base = static_cast<char*> (pt);
+    c->base = static_cast<char*> (pt);
+    c->capacity = cap;
+
+    r->start = c;
+    r->current = c;
     r->capacity = cap;
     r->max_capacity = cfg->max_capacity;
     r->flags = cfg->flags;
 
-    r->bytes_reserved = cap % page_size == 0 ? cap : (cap / page_size + 1 ) * page_size; 
+    r->bytes_reserved = cap;
+    r->chunk_count = 1;
 
     return r;
 }
@@ -68,7 +80,18 @@ void ra_destroy(ra_region_t* r){
 
     if(!r) return;
 
-    munmap(r->base , r->bytes_reserved);
+    // munmap(r->start->base , r->bytes_reserved);
+
+    ra_chunk* i = r->current;
+    ra_chunk* j = r->current;
+
+    while(!i){
+        munmap(i->base , i->capacity);
+        j = i;
+        i = i->prev;
+        delete(j);
+    }
+
     delete(r);
 
     return;
@@ -79,10 +102,22 @@ void ra_warmup(ra_region_t* r){
 
     if(! (r->flags & RA_CFG_PREFAULT)) return;
 
-    volatile char* pt = r->base;
-    while(pt < r->base + r->capacity){
-        *pt = *pt;
-        pt += page_size ;
+    // volatile char* pt = r->start->base;
+    // while(pt < r->start->base + r->capacity){
+    //     *pt = *pt;
+    //     pt += page_size ;
+    // }
+
+    ra_chunk* i = r->start;
+    volatile char* pt = i->base;
+
+    while(!i){
+        pt = i->base;
+        while(pt < i->base + i->capacity){
+            *pt = *pt;
+            pt += page_size ;
+        }
+        i = i->next;
     }
 
     return;
@@ -93,24 +128,68 @@ void ra_warmup(ra_region_t* r){
 
 void* ra_alloc(ra_region_t* r, size_t size, size_t align){
 
-    if((align % 2 != 0 && align > 1) || (align > 4096)){
-        return nullptr;
-    }
+    if(!r) return nullptr;
 
     if(align == 0) align = 1;
 
-    uintptr_t padding = (align - (reinterpret_cast<uintptr_t>((r->base) + (r->bytes_used)) % align)) % align;
+    if(((align & (align - 1)) != 0) || (align > RA_MAX_ALIGN)){
+        return nullptr;
+    }
+
+    uintptr_t padding = (align - (reinterpret_cast<uintptr_t>((r->start->base) + (r->bytes_used)) % align)) % align;
+
+    if((size > SIZE_MAX - padding) || (SIZE_MAX - size - padding  < r->bytes_used)){
+        return nullptr;
+    }
+
+    size_t tail = 0;
 
     if((padding > r->capacity - r->bytes_used) || (size > r->capacity - r->bytes_used - padding)){
-        return nullptr;
+        
+        if(r->max_capacity != 0 && ((padding > r->max_capacity - r->bytes_used) || (size > r->max_capacity - r->bytes_used - padding))){
+            return nullptr;
+        }
+        else{ // GROWTH
+
+            size_t growth = 2 * r->current->capacity > size ? 2 * r->current->capacity : size; 
+
+            ra_chunk* c = new(std::nothrow) ra_chunk();
+
+            if(!c){
+                return nullptr;
+            }
+
+            void* pt  = mmap(nullptr , growth , PROT_READ | PROT_WRITE , MAP_PRIVATE | MAP_ANONYMOUS , -1 , 0);
+
+            if(pt == MAP_FAILED){
+                delete(c);
+                return nullptr;
+            }
+
+            c->base = static_cast<char*> (pt);
+            c->capacity = size;
+
+            r->current->next = c;
+            c->prev = r->current;
+
+            tail = r->current->capacity - r->current->offset ;
+
+            r->current = c;
+            r->chunk_count++;
+            r->slow_path_count++;
+            
+            padding = 0;
+        }
+
     }
 
-    if(SIZE_MAX - size - padding  > r->bytes_used){
-        return nullptr;
-    }
+    char* p  = (r->current->base) + (r->current->offset) + padding;
+    r->current->offset += size + padding;
 
-    char* p  = (r->base) + (r->bytes_used) + padding;
-    r->bytes_used += size + padding;
+    r->bytes_used += size + padding + tail;
+
+    r->bytes_requested += size;
+    r->peak_bytes_used = r->peak_bytes_used > r->bytes_used ? r->peak_bytes_used : r->bytes_used;
  
     return (p);
 
