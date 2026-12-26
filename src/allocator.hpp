@@ -7,8 +7,8 @@ struct ra_region{
     char* base = nullptr;
     uint64_t capacity = 0;
     uint64_t max_capacity = 0;
-    uint64_t offset = 0;
-    uint64_t bytes_mapped = 0;
+    uint64_t bytes_reserved = 0;
+    uint64_t bytes_used = 0;
     uint32_t flags = 0; 
 };
 

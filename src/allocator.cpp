@@ -59,7 +59,7 @@ ra_region_t* ra_create(const ra_config_t* cfg){
     r->max_capacity = cfg->max_capacity;
     r->flags = cfg->flags;
 
-    r->bytes_mapped = cap % page_size == 0 ? cap : (cap / page_size + 1 ) * page_size; 
+    r->bytes_reserved = cap % page_size == 0 ? cap : (cap / page_size + 1 ) * page_size; 
 
     return r;
 }
@@ -68,7 +68,7 @@ void ra_destroy(ra_region_t* r){
 
     if(!r) return;
 
-    munmap(r->base , r->bytes_mapped);
+    munmap(r->base , r->bytes_reserved);
     delete(r);
 
     return;
@@ -86,4 +86,40 @@ void ra_warmup(ra_region_t* r){
     }
 
     return;
+}
+
+
+// Allocation
+
+void* ra_alloc(ra_region_t* r, size_t size, size_t align){
+
+    if((align % 2 != 0 && align > 1) || (align > 4096)){
+        return nullptr;
+    }
+
+    if(align == 0) align = 1;
+
+    uintptr_t padding = (align - (reinterpret_cast<uintptr_t>((r->base) + (r->bytes_used)) % align)) % align;
+
+    if((padding > r->capacity - r->bytes_used) || (size > r->capacity - r->bytes_used - padding)){
+        return nullptr;
+    }
+
+    if(SIZE_MAX - size - padding  > r->bytes_used){
+        return nullptr;
+    }
+
+    char* p  = (r->base) + (r->bytes_used) + padding;
+    r->bytes_used += size + padding;
+ 
+    return (p);
+
+}
+
+void* ra_alloc_ex(ra_region_t* r, const ra_request_t* req){
+
+}
+
+void ra_free(ra_region_t* r, void* p, size_t size){
+
 }
