@@ -210,11 +210,44 @@ void* ra_alloc(ra_region_t* r, size_t size, size_t align){
     return p;
 }
 
-
 void* ra_alloc_ex(ra_region_t* r, const ra_request_t* req){
+    if(!r) return nullptr;
+    if(!req) return nullptr;
+
+    return ra_alloc(r , req->size , req->align);
+}
+
+void ra_free(ra_region_t* r, void* p, size_t size);
+
+// BULK RELEASE
+
+ra_marker_t ra_mark(ra_region_t* r){
+    
+}
+
+void ra_rewind(ra_region_t* r, ra_marker_t m){
 
 }
 
-void ra_free(ra_region_t* r, void* p, size_t size){
+void ra_reset(ra_region_t* r){
 
+}
+
+void ra_epoch_advance(ra_region_t* r);
+
+
+// INTROSPECTION
+
+void ra_get_stats(const ra_region_t* r, ra_stats_t* out){
+    if(!r) return;
+    if(!out) return;
+
+    out->bytes_requested = r->bytes_requested;
+    out->bytes_reserved = r->bytes_reserved;
+    out->bytes_used = r->bytes_used;
+    out->chunk_count = r->chunk_count;
+    out->peak_bytes_used = r->peak_bytes_used;
+    out->slow_path_count = r->slow_path_count;
+
+    for (auto& x : out->reserved) x = 0;
 }
