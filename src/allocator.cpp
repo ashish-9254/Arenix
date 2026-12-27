@@ -50,6 +50,7 @@ ra_region_t* ra_create(const ra_config_t* cfg){
     ra_chunk* c =  new(std::nothrow) ra_chunk();
 
     if(!c){
+        delete(r);
         return nullptr;
     }
 
@@ -82,13 +83,13 @@ void ra_destroy(ra_region_t* r){
 
     // munmap(r->start->base , r->bytes_reserved);
 
-    ra_chunk* i = r->current;
-    ra_chunk* j = r->current;
+    ra_chunk* i = r->start;
+    ra_chunk* j = r->start;
 
-    while(!i){
+    while(i){
         munmap(i->base , i->capacity);
         j = i;
-        i = i->prev;
+        i = i->next;
         delete(j);
     }
 
@@ -111,7 +112,7 @@ void ra_warmup(ra_region_t* r){
     ra_chunk* i = r->start;
     volatile char* pt = i->base;
 
-    while(!i){
+    while(i){
         pt = i->base;
         while(pt < i->base + i->capacity){
             *pt = *pt;
@@ -129,71 +130,86 @@ void ra_warmup(ra_region_t* r){
 void* ra_alloc(ra_region_t* r, size_t size, size_t align){
 
     if(!r) return nullptr;
-
     if(align == 0) align = 1;
-
     if(((align & (align - 1)) != 0) || (align > RA_MAX_ALIGN)){
         return nullptr;
     }
 
-    uintptr_t padding = (align - (reinterpret_cast<uintptr_t>((r->start->base) + (r->bytes_used)) % align)) % align;
-
+    uintptr_t padding = (align - (reinterpret_cast<uintptr_t>((r->current->base) + (r->current->offset)) % align)) % align;
     if((size > SIZE_MAX - padding) || (SIZE_MAX - size - padding  < r->bytes_used)){
         return nullptr;
     }
 
-    size_t tail = 0;
+    size_t tail = r->current->capacity - r->current->offset ;
 
-    if((padding > r->capacity - r->bytes_used) || (size > r->capacity - r->bytes_used - padding)){
-        
-        if(r->max_capacity != 0 && ((padding > r->max_capacity - r->bytes_used) || (size > r->max_capacity - r->bytes_used - padding))){
+    if((padding > tail) || (size > tail - padding)){
+        if(r->max_capacity != 0 && (size > r->max_capacity - r->capacity)){
             return nullptr;
         }
-        else{ // GROWTH
+        else{
+            // GROWTH
 
-            size_t growth = 2 * r->current->capacity > size ? 2 * r->current->capacity : size; 
+            size_t growth = 2 * r->current->capacity > size ? 2 * r->current->capacity : size;
+
+            if(r->max_capacity != 0){
+                if(growth > r->max_capacity - r->capacity){
+                    growth = r->max_capacity - r->capacity;
+                }
+            }
 
             ra_chunk* c = new(std::nothrow) ra_chunk();
-
             if(!c){
                 return nullptr;
             }
-
             void* pt  = mmap(nullptr , growth , PROT_READ | PROT_WRITE , MAP_PRIVATE | MAP_ANONYMOUS , -1 , 0);
-
             if(pt == MAP_FAILED){
                 delete(c);
                 return nullptr;
             }
+            padding = (align - (reinterpret_cast<uintptr_t>((pt)) % align)) % align;
 
-            c->base = static_cast<char*> (pt);
-            c->capacity = size;
+            if(growth < size + padding ){
+                delete(c);
+                munmap(pt , growth);
+                return nullptr;
+            }
+
+            c->base = static_cast<char*>(pt);
+            c->capacity = growth;
+
+            r->chunk_count++;
+            r->slow_path_count++;
+
 
             r->current->next = c;
             c->prev = r->current;
 
-            tail = r->current->capacity - r->current->offset ;
-
             r->current = c;
-            r->chunk_count++;
-            r->slow_path_count++;
-            
-            padding = 0;
-        }
 
+            r->capacity += growth;
+
+            char* p = c->base + padding;
+
+            r->current->offset += size + padding;
+            r->bytes_requested += size;
+            r->bytes_reserved += growth;
+            r->bytes_used += size + padding + tail;
+            r->peak_bytes_used = r->peak_bytes_used > r->bytes_used ? r->peak_bytes_used : r->bytes_used;
+
+            return p;
+        }
     }
 
-    char* p  = (r->current->base) + (r->current->offset) + padding;
+    char* p = r->current->base + r->current->offset + padding;
+
     r->current->offset += size + padding;
-
-    r->bytes_used += size + padding + tail;
-
     r->bytes_requested += size;
+    r->bytes_used += size + padding;
     r->peak_bytes_used = r->peak_bytes_used > r->bytes_used ? r->peak_bytes_used : r->bytes_used;
  
-    return (p);
-
+    return p;
 }
+
 
 void* ra_alloc_ex(ra_region_t* r, const ra_request_t* req){
 
