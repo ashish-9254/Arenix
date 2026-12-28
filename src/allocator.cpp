@@ -71,7 +71,7 @@ ra_region_t* ra_create(const ra_config_t* cfg){
     r->max_capacity = cfg->max_capacity;
     r->flags = cfg->flags;
 
-    r->bytes_reserved = cap;
+    r->bytes_reserved = (cap % page_size == 0 ? cap : (cap / page_size + 1) * page_size) + sizeof(ra_region) + sizeof(ra_chunk);
     r->chunk_count = 1;
 
     return r;
@@ -135,6 +135,8 @@ void* ra_alloc(ra_region_t* r, size_t size, size_t align){
         return nullptr;
     }
 
+    if(size == 0) return r->start->base;
+
     uintptr_t padding = (align - (reinterpret_cast<uintptr_t>((r->current->base) + (r->current->offset)) % align)) % align;
     if((size > SIZE_MAX - padding) || (SIZE_MAX - size - padding  < r->bytes_used)){
         return nullptr;
@@ -192,7 +194,7 @@ void* ra_alloc(ra_region_t* r, size_t size, size_t align){
 
             r->current->offset += size + padding;
             r->bytes_requested += size;
-            r->bytes_reserved += growth;
+            r->bytes_reserved += (growth % page_size == 0 ? growth : (growth / page_size + 1) * page_size) + sizeof(ra_chunk);
             r->bytes_used += size + padding + tail;
             r->peak_bytes_used = r->peak_bytes_used > r->bytes_used ? r->peak_bytes_used : r->bytes_used;
 
@@ -217,23 +219,51 @@ void* ra_alloc_ex(ra_region_t* r, const ra_request_t* req){
     return ra_alloc(r , req->size , req->align);
 }
 
-void ra_free(ra_region_t* r, void* p, size_t size);
+void ra_free(ra_region_t* r, void* p, size_t size){;}
 
 // BULK RELEASE
 
 ra_marker_t ra_mark(ra_region_t* r){
-    
+    /* 
+    0-> current chunk
+    1-> bytes used
+    2 > bytes_requested
+    3=> current chunk offset
+    */
+
+    ra_marker_t mark = {};
+
+    if(!r) return mark;
+
+    mark.opaque[0] = reinterpret_cast<uintptr_t>(r->current);
+    mark.opaque[1] = r->bytes_used;
+    mark.opaque[2] = r->bytes_requested;
+    mark.opaque[3] = r->current->offset;
+
+    return mark;
 }
 
 void ra_rewind(ra_region_t* r, ra_marker_t m){
+    if(!r) return;
+    if(m.opaque[0] == 0) return;
+
+    r->current = reinterpret_cast<ra_chunk*>(m.opaque[0]);
+    r->bytes_used = m.opaque[1];
+    r->bytes_requested = m.opaque[2];
+    r->current->offset = m.opaque[3];
 
 }
 
 void ra_reset(ra_region_t* r){
+    if(!r) return;
 
+    r->bytes_requested = 0;
+    r->bytes_used = 0; 
+    r->current = r->start;
+    r->start->offset = 0;
 }
 
-void ra_epoch_advance(ra_region_t* r);
+void ra_epoch_advance(ra_region_t* r){;}
 
 
 // INTROSPECTION

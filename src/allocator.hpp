@@ -25,4 +25,4 @@ struct ra_region{
 };
 
 const size_t page_size = sysconf(_SC_PAGESIZE);
-const size_t default_cap = size_t(1) << 10;   // 1 Kib = 1024 bytes
+const size_t default_cap = size_t(4) << 10;   // 4 Kib = 4 * 1024 bytes
