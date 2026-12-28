@@ -6,7 +6,6 @@ struct  ra_chunk{
     char* base = nullptr;
     uint64_t capacity = 0;
     ra_chunk* next = nullptr;
-    ra_chunk* prev = nullptr;
     size_t offset = 0;
 };
 

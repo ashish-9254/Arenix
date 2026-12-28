@@ -145,6 +145,32 @@ void* ra_alloc(ra_region_t* r, size_t size, size_t align){
     size_t tail = r->current->capacity - r->current->offset ;
 
     if((padding > tail) || (size > tail - padding)){
+
+        while(r->current->next && (r->current->next->capacity) < size){
+                ra_chunk* del = r->current->next;
+                r->current->next = del->next;
+
+                r->capacity -= del->capacity;
+                r->bytes_reserved -= (sizeof(ra_chunk) + (del->capacity % page_size == 0 ? del->capacity : (del->capacity / page_size + 1) * page_size));
+                r->chunk_count--;
+
+                munmap(del->base , del->capacity);
+                delete(del);
+        }
+
+        if(r->current->next){
+            r->current = r->current->next;
+
+            r->current->offset = size;
+            r->bytes_requested += size;
+            r->bytes_used += size + tail;
+            r->peak_bytes_used = r->peak_bytes_used > r->bytes_used ? r->peak_bytes_used : r->bytes_used;
+            r->slow_path_count++;
+
+           return r->current->base;
+        }
+
+
         if(r->max_capacity != 0 && (size > r->max_capacity - r->capacity)){
             return nullptr;
         }
@@ -168,13 +194,6 @@ void* ra_alloc(ra_region_t* r, size_t size, size_t align){
                 delete(c);
                 return nullptr;
             }
-            padding = (align - (reinterpret_cast<uintptr_t>((pt)) % align)) % align;
-
-            if(growth < size + padding ){
-                delete(c);
-                munmap(pt , growth);
-                return nullptr;
-            }
 
             c->base = static_cast<char*>(pt);
             c->capacity = growth;
@@ -182,20 +201,18 @@ void* ra_alloc(ra_region_t* r, size_t size, size_t align){
             r->chunk_count++;
             r->slow_path_count++;
 
-
             r->current->next = c;
-            c->prev = r->current;
 
             r->current = c;
 
             r->capacity += growth;
 
-            char* p = c->base + padding;
+            char* p = c->base ;
 
-            r->current->offset += size + padding;
+            r->current->offset += size;
             r->bytes_requested += size;
             r->bytes_reserved += (growth % page_size == 0 ? growth : (growth / page_size + 1) * page_size) + sizeof(ra_chunk);
-            r->bytes_used += size + padding + tail;
+            r->bytes_used += size + tail;
             r->peak_bytes_used = r->peak_bytes_used > r->bytes_used ? r->peak_bytes_used : r->bytes_used;
 
             return p;
