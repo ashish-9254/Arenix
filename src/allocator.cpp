@@ -3,6 +3,9 @@
 #include <new>
 #include "allocator.hpp"
 
+const size_t page_size = sysconf(_SC_PAGESIZE);
+const size_t default_cap = size_t(4) << 10;   // 4 Kib = 4 * 1024 bytes
+
 // IDENTITY
 const char* ra_name(void){
     return "ARENIX";
@@ -146,19 +149,46 @@ void* ra_alloc(ra_region_t* r, size_t size, size_t align){
 
     if((padding > tail) || (size > tail - padding)){
 
-        while(r->current->next && (r->current->next->capacity) < size){
-                ra_chunk* del = r->current->next;
-                r->current->next = del->next;
+        // while(r->current->next && (r->current->next->capacity) < size){
+        //         ra_chunk* del = r->current->next;
+        //         r->current->next = del->next;
 
-                r->capacity -= del->capacity;
-                r->bytes_reserved -= (sizeof(ra_chunk) + (del->capacity % page_size == 0 ? del->capacity : (del->capacity / page_size + 1) * page_size));
-                r->chunk_count--;
+        //         r->capacity -= del->capacity;
+        //         r->bytes_reserved -= (sizeof(ra_chunk) + (del->capacity % page_size == 0 ? del->capacity : (del->capacity / page_size + 1) * page_size));
+        //         r->chunk_count--;
 
-                munmap(del->base , del->capacity);
-                delete(del);
+        //         munmap(del->base , del->capacity);
+        //         delete(del);
+        // }
+
+        // if(r->current->next){
+        //     r->current = r->current->next;
+
+        //     r->current->offset = size;
+        //     r->bytes_requested += size;
+        //     r->bytes_used += size + tail;
+        //     r->peak_bytes_used = r->peak_bytes_used > r->bytes_used ? r->peak_bytes_used : r->bytes_used;
+        //     r->slow_path_count++;
+
+        //    return r->current->base;
+        // }
+
+
+        ra_chunk* p = r->current;
+        ra_chunk* t = p->next;
+
+        while(t && size > t->capacity){
+            p = t;
+            t = t->next;
         }
 
-        if(r->current->next){
+        if(t){
+            if(p != r->current){
+                p->next = t->next;
+                t->next = r->current->next;
+                r->current->next = t;
+            }
+            
             r->current = r->current->next;
 
             r->current->offset = size;
@@ -167,7 +197,19 @@ void* ra_alloc(ra_region_t* r, size_t size, size_t align){
             r->peak_bytes_used = r->peak_bytes_used > r->bytes_used ? r->peak_bytes_used : r->bytes_used;
             r->slow_path_count++;
 
-           return r->current->base;
+            return r->current->base;
+        }
+        
+        while(r->current->next){
+            ra_chunk* del = r->current->next;
+            r->current->next = del->next;
+
+            r->capacity -= del->capacity;
+            r->bytes_reserved -= (sizeof(ra_chunk) + (del->capacity % page_size == 0 ? del->capacity : (del->capacity / page_size + 1) * page_size));
+            r->chunk_count--;
+
+            munmap(del->base , del->capacity);
+            delete(del);
         }
 
 
