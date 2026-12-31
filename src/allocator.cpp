@@ -140,7 +140,8 @@ void* ra_alloc(ra_region_t* r, size_t size, size_t align){
 
     if(size == 0) return r->start->base;
 
-    uintptr_t padding = (align - (reinterpret_cast<uintptr_t>((r->current->base) + (r->current->offset)) % align)) % align;
+    uintptr_t cur_ptr = reinterpret_cast<uintptr_t>(r->current->base + r->current->offset);
+    size_t padding = (-cur_ptr) & (align - 1);
     if((size > SIZE_MAX - padding) || (SIZE_MAX - size - padding  < r->bytes_used)){
         return nullptr;
     }
